@@ -2722,7 +2722,7 @@ final class Agents: ObservableObject {
     // MARK: - remembering
 
     /// The quiet last turn: what of this task is worth keeping, into
-    /// today's episodic page and nowhere else, the way memory extraction
+    /// today's episodic page and nowhere else, the way Aside's extraction
     /// works. Filing it into the subject pages is the daily pass's job.
     static func extractionPrompt(_ session: Session) -> String {
         if let project = Projects.shared.project(session.project), project.memoryOn { return projectExtraction(session, project) }
@@ -2815,7 +2815,7 @@ final class Agents: ObservableObject {
     // MARK: - the daily pass
 
     /// At most once a day, and only once five tasks have been remembered
-    /// since the last: a quiet session that reads the
+    /// since the last, as Aside does it: a quiet session that reads the
     /// recent days and files what has become durable.
     func dreamIfDue() {
         guard browser?.prefs.agentsRemember != false, AgentSetupModel.shared.anyConnected else { return }
@@ -2899,8 +2899,8 @@ final class Agents: ObservableObject {
 
     // MARK: - getting to know you
 
-    /// The task behind Get to Know Me: a first-run prompt, the one
-    /// the new tab offers, said for yab's tools, and kept to about ten
+    /// The task behind Get to Know Me: Aside's own first-run prompt, the one
+    /// its new tab offers, said for yab's tools, and kept to about ten
     /// minutes out of sight: tabs only where a page needs one, a few at a
     /// time, and what needs a person left and named.
     static let setUpMemoryPrompt = """
@@ -4631,7 +4631,13 @@ enum Shell {
         var late = false
     }
 
-    @MainActor static var cached: Found?
+    /// An answer put here by anything but `find` (a test's fixture, a
+    /// restore) says nothing about the login shell, so the flag below,
+    /// which describes the answer `find` stored, goes with it: else a
+    /// file-only answer set later read as the terminal's, and a Gemini no
+    /// file scan saw counted as absent (GeminiDefaultTests after
+    /// GeminiACPTests in the release batch).
+    @MainActor static var cached: Found? { didSet { cachedLoginEnvironment = false } }
     @MainActor private static var cachedLoginEnvironment = false
     /// The cached answer when it is the terminal environment tasks run in
     /// (AgentLaunch.environment), not a look from files alone.
@@ -5151,7 +5157,7 @@ enum AgentCLI {
             case "--access": access = args[safe: i + 1]; skip = true
             case "--no-person": break
             case "--wait-person": skip = true
-            // The word other agent CLIs use for it, so the same flag works here.
+            // Aside's word for it, so its muscle memory works here.
             case "--permission": access = args[safe: i + 1] == "full-access" ? "full" : "browser"; skip = true
             case "steer" where isVerb(arg, first: words.isEmpty, verbs: allowed), "queue" where isVerb(arg, first: words.isEmpty, verbs: allowed):
                 let text = args.dropFirst(i + 2).filter { $0 != "--socket" && $0 != socket }.joined(separator: " ")
