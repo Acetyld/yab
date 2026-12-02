@@ -390,10 +390,11 @@ final class ModelDefaults: ObservableObject {
         let pick = pick(work)
         let plans = PlanAccounts.shared
         guard pick.cli == "claude" || pick.cli == "codex",
-              Agents.startsOnOther(pick.cli, room: { plans.hasRoom($0) }, here: AgentModels.here, connected: AgentSetup.connected)
+              let other = Agents.standIn(for: pick.cli, room: { plans.hasRoom($0) }, here: AgentModels.here, connected: AgentSetup.connected,
+                                         takes: { $0 != "gemini" || work.refusal("gemini") == nil })
         else { return pick }
         let effort = pick.effort.flatMap { ["low", "medium", "high"].contains($0) ? $0 : nil }
-        return (Agents.other(pick.cli), nil, effort)
+        return (other, nil, effort)
     }
 
     /// "Claude Haiku", or "Auto" when yours picks.

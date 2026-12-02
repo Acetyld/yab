@@ -129,7 +129,7 @@ private struct ModelPicker: View {
         if request.offersMac { every.append(AgentModels.mac) }
         for cli in request.clis { every += shown(AgentPlan.of(cli)?.models ?? []) }
         if words.isEmpty {
-            let recent = ModelPicker.recent.compactMap { id in every.first { $0.id == id } }.prefix(3)
+            let recent = ModelPicker.recent.compactMap { id in every.first { $0.id == id && ModelPicker.away($0.cli) == nil } }.prefix(3)
             if !recent.isEmpty {
                 out.append(.head("Recently Used", cli: nil))
                 out += recent.map { .model($0, recent: true) }
@@ -144,6 +144,9 @@ private struct ModelPicker: View {
             out.append(.head(ModelPicker.planName(cli), cli: cli))
             if !AgentModels.here(cli) {
                 out.append(.note("Connect \(AgentModels.agentName(cli)) in Settings › AI › Models to use these."))
+            } else if let away = ModelPicker.away(cli) {
+                // Signed out or out of room: said here, not after you send.
+                out.append(.note(away))
             } else if models.isEmpty {
                 out.append(.note(ModelField.emptyWords(cli, allHidden: false)))
             } else {
@@ -333,6 +336,16 @@ private struct ModelPicker: View {
         Store.settings.set(Array(list.prefix(6)), forKey: "models.recent")
     }
 
+    /// Why a plan's models can't take a message now, or nil when they can:
+    /// every account signed out, or out of room until a time.
+    static func away(_ cli: String, now: Date = Date()) -> String? {
+        guard cli == "claude" || cli == "codex" else { return nil }
+        let accounts = PlanAccounts.shared
+        if accounts.allSignedOut(cli) { return "Signed out. Sign in again in Settings › AI › Models to use these." }
+        guard !accounts.hasRoom(cli) else { return nil }
+        return accounts.roomAgain(cli, now: now).map { "Out of room until " + PlanAccounts.when($0, now: now) + "." } ?? "Out of room for now."
+    }
+
     /// "Claude Subscription", as the plan is named in Settings.
     static func planName(_ cli: String) -> String {
         AgentPlan.of(cli)?.group ?? "On This Mac"
@@ -421,14 +434,15 @@ private struct PlanRoom: View {
         let used = accounts.fullest(account.id)
         let out = accounts.out(account.id)
         let tint: Color = out ? ButtonCSS.danger : (used ?? 0) >= 0.9 ? Color.orange : Palette.muted
+        let away = accounts.signedOut.contains(account.id)
         Button { open.toggle() } label: {
             HStack(spacing: 8) {
                 // Cursor never says its usage: where to see it, not "yet".
-                Text(ModelPlanHead.words(account.id) ?? (account.cli == "cursor" ? "Usage on cursor.com" : "No usage yet"))
-                    .foregroundStyle(used == nil ? Palette.faint : tint)
+                Text(away ? "Signed out" : ModelPlanHead.words(account.id) ?? (account.cli == "cursor" ? "Usage on cursor.com" : "No usage yet"))
+                    .foregroundStyle(away || used == nil ? Palette.faint : tint)
                     .monospacedDigit()
                     .fixedSize(horizontal: true, vertical: false)
-                if let used {
+                if let used, !away {
                     Capsule().fill(Palette.ink.opacity(0.1))
                         .frame(width: 40, height: 4)
                         .overlay(alignment: .leading) {
