@@ -2774,6 +2774,13 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // it pay.js and Stripe go the way they go in Firefox, pay.google.com in a
     // popup window, which is Yab's.
     disabled += ",WebPayments";
+    // Chromium 158 turned this on by default: a profile outside Chrome's own
+    // folder (Yab's always is) gets a new "v11" cookie key, and the "v10" key
+    // every saved cookie is encrypted with is declared unavailable. Those
+    // cookies then never load, and 0.56.0 signed everyone out of every
+    // Chromium tab. Off, the v10 key Yab Safe Storage hands over reads them
+    // again; they were skipped on load, never deleted.
+    disabled += ",KeychainKeyProviderUserDataDirProtection";
     command->AppendSwitchWithValue("disable-features", disabled);
     command->AppendSwitch("disable-component-update");
     command->AppendSwitch("disable-domain-reliability");

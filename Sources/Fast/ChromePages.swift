@@ -57,8 +57,12 @@ enum ChromePages {
     }
 
     /// WebUI pages cannot be hosted by WebKit or spared under memory pressure.
+    /// Nor can a page's source, view-source: (the page menu's View Page
+    /// Source): WebKit has no such scheme.
     static func needsChromium(_ url: URL?) -> Bool {
-        guard let url, url.scheme?.lowercased() == "chrome", let host = url.host(), !host.isEmpty else { return false }
+        guard let url else { return false }
+        if url.scheme?.lowercased() == "view-source" { return true }
+        guard url.scheme?.lowercased() == "chrome", let host = url.host(), !host.isEmpty else { return false }
         return place(of: url) == nil
     }
 

@@ -117,6 +117,8 @@ final class ChromiumProcess {
     /// watched from here, before it runs, so no exit goes unseen.
     private nonisolated static func configure(_ child: Process, socket: String) throws -> ChildExit {
         ChromiumNativeHosts.refreshAppleBeforeLaunch(dataRoot: Store.file("Chromium"))
+        // Before the helper writes Local State: which Chromium ran this profile last.
+        _ = ChromiumCookieRecovery.ran158
         // Keep Chrome’s native recovery of visible failed documents enabled.
         child.arguments = launchArguments(socket: socket, dataRoot: Store.file("Chromium"))
         // Read the owning app's language choice, including an isolated probe

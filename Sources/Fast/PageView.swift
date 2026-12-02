@@ -500,6 +500,7 @@ final class PageView: QuietWebView, NSTextContent {
         "WKMenuItemIdentifierGoForward": "yab.forward",
         "WKMenuItemIdentifierReload": "yab.reload",
         "WKMenuItemIdentifierInspectElement": "yab.code",
+        "YabViewPageSource": "yab.page",
         "YabMeasure": "yab.ruler",
         "YabCaptureImage": "camera",
         "YabCapturePage": "camera",
