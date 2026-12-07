@@ -236,7 +236,9 @@ extension Bench {
             // managers' own menus on the page.
             Bench.vaultSignIn(c, tab: tab, host: host, session: session) {
                 Bench.menuSignIn(c, tab: tab, host: host, session: session) {
-                    Bench.managerMenus(tab, host: host, browser: browser, house: { self.house($0) }) { answer($0) }
+                    Bench.managerMenus(tab, host: host, browser: browser, house: { self.house($0) }) { out in
+                        Bench.pickInMenu(c, tab: tab, host: host, session: session, out, answer)
+                    }
                 }
             }
             return
@@ -826,6 +828,78 @@ extension Bench {
             }
         }
     }
+
+    /// sign_in with `user` where a connected manager's menu is open on the
+    /// page: Yab picks that account's row in the menu itself, as a person's
+    /// click would, after the person's yes (as for Yab's own passwords:
+    /// only Ask asks). The agent never reads or touches the manager's
+    /// window; it hears only whether the row was picked.
+    static func pickInMenu(_ c: AgentCall, tab: Tab, host: String, session: String, _ out: [String: Any],
+                           _ answer: @escaping @MainActor ([String: Any]) -> Void) {
+        guard out["menu"] as? Bool == true, let id = out["manager"] as? String,
+              let wanted = (c.request["user"] as? String)?.trimmingCharacters(in: .whitespaces), !wanted.isEmpty,
+              let item = PasswordManagers.installed(id), let base = ManagerExtensions.shared.base(item.id) else { answer(out); return }
+        let name = PasswordManagers.name(id)
+        let key = "signin:" + Vault.registrable(host)
+        let yes = tab.approved.flatMap { $0.session == session && $0.ref == key && Date().timeIntervalSince($0.at) < 120 ? $0 : nil }
+        if yes != nil { tab.approved = nil }
+        else if c.browser.prefs.asking(session) == .ask {
+            if tab.declined.remove(session) != nil {
+                answer(["error": "the person said not now to signing in: call handoff if they should do it themselves, or stop"])
+                return
+            }
+            var permit = AgentPermit(kind: .signIn(host: Vault.registrable(host), users: [wanted]), session: session, detail: "as \(wanted), from \(name)")
+            permit.draft = ""
+            c.agents.ask(tab, permit)
+            answer(["error": "signing in waits for the person's yes; asking them now. Call sign_in again with the same user once they said yes.", "asking": true])
+            return
+        }
+        Task { @MainActor in
+            let frames = await managerFrames(tab.page, prefix: base.absoluteString)
+            var count = 0
+            for frame in frames {
+                for world in [PageWorld.named("yab-agent"), .page] {
+                    if let n = try? await tab.page.call(menuPickScript, arguments: ["user": wanted.lowercased()], in: world, frame: frame.info) as? Int {
+                        count = max(count, n)
+                        break
+                    }
+                }
+                if count == 1 { break }
+            }
+            c.agents.touch(session, "sign in · \(host)")
+            switch count {
+            case 1:
+                AgentFeed.shared.did(tab, .type)
+                answer(["ok": true, "manager": id, "picked": wanted,
+                        "said": "Yab picked \(wanted) in \(name)'s menu, which fills the sign-in. Take a snapshot, then press the page's sign-in button by its ref."])
+            case 0:
+                answer(["error": "\(name)'s menu has no account \(wanted) for \(host). Ask the user which, or call handoff.", "manager": id])
+            default:
+                answer(["error": "\(name)'s menu shows more than one row for \(wanted). Call handoff so the person picks it.", "manager": id])
+            }
+        }
+    }
+
+    /// In a manager's menu frame: the one row naming `user`, clicked as a
+    /// person's click is. Returns how many rows named it (1: clicked).
+    static let menuPickScript = """
+    const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const all = [];
+    const walk = root => { for (const e of root.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); } };
+    walk(document);
+    const hits = all.filter(e => shown(e) && (e.textContent || '').toLowerCase().includes(user));
+    const leaves = hits.filter(e => !hits.some(o => o !== e && e.contains(o)));
+    const rows = [...new Set(leaves.map(e => e.closest('button,[role=option],[role=button],[role=menuitem],li,a') || e))];
+    if (rows.length !== 1) return rows.length;
+    const el = rows[0];
+    for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+      const down = t.endsWith('down');
+      el.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, composed: true,
+        button: 0, buttons: down ? 1 : 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    }
+    el.click();
+    return 1;
+    """
 
     /// Its menu (and whether its rows could be read), locked, or nothing.
     enum ManagerMenu: Equatable { case menu(String, read: Bool), locked, none }
