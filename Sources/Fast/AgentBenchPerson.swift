@@ -996,7 +996,7 @@ extension Bench {
       const pick = all.find(e => /username|email/.test(e.autocomplete || '') || e.type === 'email')
         || all.find(e => e.type === 'text' || e.type === '') || all.find(e => e.type === 'password');
       if (pick) return { pick, doc, path };
-      const frames = [...doc.querySelectorAll('iframe')];
+      const frames = [...doc.querySelectorAll('iframe,frame')];
       for (let i = 0; i < frames.length; i++) {
         let d = null; try { d = frames[i].contentDocument; } catch (e) {}
         const found = d && look(d, path.concat(i));
@@ -1011,7 +1011,7 @@ extension Bench {
     found.pick.scrollIntoView({ block: 'center' });
     let x = 0, y = 0, doc = document;
     for (const i of found.path) {
-      const f = doc.querySelectorAll('iframe')[i], b = f.getBoundingClientRect();
+      const f = doc.querySelectorAll('iframe,frame')[i], b = f.getBoundingClientRect();
       x += b.left + f.clientLeft; y += b.top + f.clientTop; doc = f.contentDocument;
     }
     const r = found.pick.getBoundingClientRect();
@@ -1025,7 +1025,7 @@ extension Bench {
     const bare = s => String(s || '').split('#')[0];
     const all = [];
     const walk = (doc, x, y) => {
-      for (const f of doc.querySelectorAll('iframe')) {
+      for (const f of doc.querySelectorAll('iframe,frame')) {
         const b = f.getBoundingClientRect(), fx = x + b.left + f.clientLeft, fy = y + b.top + f.clientTop;
         let d = null; try { d = f.contentDocument; } catch (e) {}
         if (d) walk(d, fx, fy); else all.push({ f, x: fx, y: fy });
@@ -1043,7 +1043,7 @@ extension Bench {
     /// enough to be its menu.
     static let pageMenuScript = """
     let doc = document;
-    for (const i of path) { const f = doc.querySelectorAll('iframe')[i]; doc = f && f.contentDocument; if (!doc) return null; }
+    for (const i of path) { const f = doc.querySelectorAll('iframe,frame')[i]; doc = f && f.contentDocument; if (!doc) return null; }
     const words = root => {
       let out = '';
       const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);

@@ -776,7 +776,7 @@ enum AgentPage {
         return;
       }
       if (el.tagName === 'SELECT') return;
-      if (el.tagName === 'IFRAME') {
+      if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
         let doc = null; try { doc = el.contentDocument; } catch (e) {}
         if (doc && doc.body) walk(doc.body, next);
         else if (sized) {
@@ -801,7 +801,7 @@ enum AgentPage {
     // so in its own read (weave).
     const docs = [document];
     for (let i = 0; i < docs.length && docs.length < 20; i++) {
-      for (const f of docs[i].querySelectorAll('iframe')) { let d = null; try { d = f.contentDocument; } catch (e) {} if (d) docs.push(d); }
+      for (const f of docs[i].querySelectorAll('iframe,frame')) { let d = null; try { d = f.contentDocument; } catch (e) {} if (d) docs.push(d); }
     }
     const q = s => docs.some(d => [...d.querySelectorAll(s)].some(shown));
     // reCAPTCHA v3's invisible badge sits on ordinary forms and asks nothing.
