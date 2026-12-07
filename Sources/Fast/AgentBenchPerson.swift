@@ -917,6 +917,18 @@ extension Bench {
                 // Gone from the page (it signed in and moved on) counts as filled.
                 if filled != true, tab.address?.host != host { filled = true }
                 menuDebug("filled \(String(describing: filled))")
+                // A row that only takes a person's click: the keys a person
+                // would use instead, Down in the field until the manager marks
+                // that account, then Enter.
+                if filled == false, await keyboardPick(tab, base: base, user: wanted.lowercased()) {
+                    for _ in 0..<8 {
+                        try? await Task.sleep(for: .milliseconds(250))
+                        filled = try? await tab.page.call(filledScript, arguments: ["user": wanted.lowercased()], in: .named("yab-agent")) as? Bool
+                        if filled == true { break }
+                    }
+                    if filled != true, tab.address?.host != host { filled = true }
+                    menuDebug("filled after keys \(String(describing: filled))")
+                }
             }
             c.agents.touch(session, "sign in · \(host)")
             switch count {
@@ -1014,6 +1026,54 @@ extension Bench {
     if (hits.length !== 1) return null;
     return { x: hits[0].left, y: hits[0].top };
     """
+
+    /// In a manager's menu frame: whether a row is marked as the one Enter
+    /// would take, and whether that row names `user`.
+    static let menuMarkedScript = """
+    const all = [];
+    const walk = root => { for (const e of root.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); } };
+    walk(document);
+    const shown = e => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
+    let marked = all.filter(e => shown(e) && (e.getAttribute('aria-selected') === 'true' || e.getAttribute('aria-current') === 'true'
+      || e.hasAttribute('data-highlighted') || e.getAttribute('data-selected') === 'true' || e.getAttribute('data-focused') === 'true'));
+    const owner = all.find(e => e.getAttribute('aria-activedescendant'));
+    if (owner) { const d = document.getElementById(owner.getAttribute('aria-activedescendant')); if (d) marked.unshift(d); }
+    const active = document.activeElement;
+    if (!marked.length && active && active !== document.body && shown(active)) marked = [active];
+    if (!marked.length) return { found: false };
+    const el = marked[0];
+    const d = []; for (let a = el, i = 0; a && a.nodeType === 1 && i < 4; a = a.parentElement, i++) d.push(a.tagName + (a.getAttribute('role') ? '[' + a.getAttribute('role') + ']' : ''));
+    return { found: true, mine: (el.textContent || '').toLowerCase().includes(user), what: d.join(' < ') };
+    """
+
+    /// Down in the sign-in field until the manager marks `user`'s row, then
+    /// Enter: real keys, which a manager's menu takes where it ignores a
+    /// click in script. False when no row of `user` came up.
+    @MainActor static func keyboardPick(_ tab: Tab, base: URL, user: String) async -> Bool {
+        guard let field = await signInField(in: tab) else { menuDebug("keys: no field"); return false }
+        _ = AgentPage.click(tab.page, x: field.x, y: field.y)
+        try? await Task.sleep(for: .milliseconds(500))
+        for i in 0..<14 {
+            _ = AgentPage.press(tab.page, "ArrowDown")
+            try? await Task.sleep(for: .milliseconds(300))
+            var mine = false, seen = ""
+            for frame in await managerFrames(tab.page, prefix: base.absoluteString) {
+                for world in [PageWorld.named("yab-agent"), .page] {
+                    guard let at = try? await tab.page.call(menuMarkedScript, arguments: ["user": user], in: world, frame: frame.info) as? [String: Any] else { continue }
+                    if at["found"] as? Bool == true { seen += " " + (at["what"] as? String ?? ""); if at["mine"] as? Bool == true { mine = true } }
+                    break
+                }
+                if mine { break }
+            }
+            menuDebug("keys: down \(i + 1) marked\(seen.isEmpty ? " nothing" : seen) mine \(mine)")
+            if mine {
+                _ = AgentPage.press(tab.page, "Enter")
+                return true
+            }
+        }
+        _ = AgentPage.press(tab.page, "Escape")
+        return false
+    }
 
     /// The accounts a manager's open menu offers (menuAccountsScript).
     static func menuAccounts(_ tab: Tab, base: URL) async -> [String] {
