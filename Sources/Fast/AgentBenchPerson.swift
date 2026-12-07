@@ -840,6 +840,7 @@ extension Bench {
               let item = PasswordManagers.installed(id), let base = ManagerExtensions.shared.base(item.id) else { answer(out); return }
         guard let wanted = (c.request["user"] as? String)?.trimmingCharacters(in: .whitespaces), !wanted.isEmpty else {
             Task { @MainActor in
+                if await unfoldMenu(tab, base: base) { try? await Task.sleep(for: .milliseconds(400)) }
                 let accounts = await menuAccounts(tab, base: base)
                 var told = out
                 if !accounts.isEmpty {
@@ -866,16 +867,24 @@ extension Bench {
             return
         }
         Task { @MainActor in
-            let frames = await managerFrames(tab.page, prefix: base.absoluteString)
-            var count = 0
-            for frame in frames {
-                for world in [PageWorld.named("yab-agent"), .page] {
-                    if let n = try? await tab.page.call(menuPickScript, arguments: ["user": wanted.lowercased()], in: world, frame: frame.info) as? Int {
-                        count = max(count, n)
-                        break
+            func pick() async -> Int {
+                var count = 0
+                for frame in await managerFrames(tab.page, prefix: base.absoluteString) {
+                    for world in [PageWorld.named("yab-agent"), .page] {
+                        if let n = try? await tab.page.call(menuPickScript, arguments: ["user": wanted.lowercased()], in: world, frame: frame.info) as? Int {
+                            count = max(count, n)
+                            break
+                        }
                     }
+                    if count == 1 { break }
                 }
-                if count == 1 { break }
+                return count
+            }
+            var count = await pick()
+            // Not in sight: a bar keeps its other logins folded away.
+            if count == 0, await unfoldMenu(tab, base: base) {
+                try? await Task.sleep(for: .milliseconds(400))
+                count = await pick()
             }
             c.agents.touch(session, "sign in · \(host)")
             switch count {
@@ -895,6 +904,38 @@ extension Bench {
                         "manager": id, "accounts": accounts])
             }
         }
+    }
+
+    /// A manager's bar with its other logins folded away ("Other logins"):
+    /// unfolded, as a person's click would. True when something was clicked.
+    static let menuUnfoldScript = """
+    const all = [];
+    const walk = root => { for (const e of root.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); } };
+    walk(document);
+    const verb = /^(other logins|more logins|andere logins|meer logins|other accounts|andere accounts)$/i;
+    const el = all.find(e => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && verb.test((e.textContent || '').replace(/\\s+/g, ' ').trim()); });
+    if (!el) return false;
+    const target = el.closest('button,[role=button],a') || el;
+    if (target.getAttribute('aria-expanded') === 'true') return false;
+    for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+      const down = t.endsWith('down');
+      target.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, composed: true,
+        button: 0, buttons: down ? 1 : 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    }
+    target.click();
+    return true;
+    """
+
+    static func unfoldMenu(_ tab: Tab, base: URL) async -> Bool {
+        for frame in await managerFrames(tab.page, prefix: base.absoluteString) {
+            for world in [PageWorld.named("yab-agent"), .page] {
+                if let done = try? await tab.page.call(menuUnfoldScript, arguments: [:], in: world, frame: frame.info) as? Bool {
+                    if done { return true }
+                    break
+                }
+            }
+        }
+        return false
     }
 
     /// The accounts a manager's open menu offers (menuAccountsScript).
@@ -1085,7 +1126,23 @@ extension Bench {
     /// own elements beside the field.
     static func menu(in tab: Tab, origin: URL, manager id: String) async -> ManagerMenu {
         lastMenuText = ""
-        guard let field = await signInField(in: tab) else { return .none }
+        guard let field = await signInField(in: tab) else {
+            // A field out of reach (a frame in another site's frame), and the
+            // manager's own bar already open on the page: that is its menu.
+            let frames = await managerFrames(tab.page, prefix: origin.absoluteString)
+            for frame in frames {
+                for world in [PageWorld.named("yab-agent"), .page] {
+                    if let text = try? await tab.page.call("return document.body ? document.body.textContent.replace(/\\s+/g, ' ').slice(0, 600) : ''",
+                                                            arguments: [:], in: world, frame: frame.info) as? String {
+                        let lower = text.lowercased()
+                        if ["unlock", "locked", "log in to"].contains(where: lower.contains) { return .locked }
+                        if !lower.trimmingCharacters(in: .whitespaces).isEmpty { return .menu("sign-in", read: true) }
+                        break
+                    }
+                }
+            }
+            return .none
+        }
         _ = AgentPage.click(tab.page, x: field.x, y: field.y)
         let clicked = Store.testing ? "field \(Int(field.x)),\(Int(field.y)) in \(field.frame?.url?.absoluteString ?? "the page") \(field.path) | " : ""
         let prefix = origin.absoluteString
