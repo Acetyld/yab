@@ -809,6 +809,24 @@ extension Bench {
         }
     }
 
+    /// The manager's own frames on the page, found by Yab itself.
+    /// AgentPage's frame list leaves an extension's window out
+    /// (AgentSecrets.walledOff), so agents never read or run in it; sign_in
+    /// is Yab's code and looks for the menu here instead. The agent hears
+    /// only "menu" or "locked", never the frame's text (outside a test run).
+    static func managerFrames(_ web: any PageHandle, prefix: String) async -> [(href: String, info: PageFrame)] {
+        await withCheckedContinuation { done in
+            web.childFrames { infos in
+                done.resume(returning: infos.compactMap { info in
+                    let href = info.url?.absoluteString ?? ""
+                    let origin = info.origin.scheme.isEmpty ? "" : info.origin.scheme + "://" + info.origin.host
+                    guard href.hasPrefix(prefix) || (!origin.isEmpty && prefix.hasPrefix(origin)) else { return nil }
+                    return (href: href.isEmpty ? prefix : href, info: info)
+                })
+            }
+        }
+    }
+
     /// Its menu (and whether its rows could be read), locked, or nothing.
     enum ManagerMenu: Equatable { case menu(String, read: Bool), locked, none }
 
@@ -926,8 +944,7 @@ extension Bench {
         lastMenuText = clicked
         for _ in 0..<5 {
             try? await Task.sleep(for: .milliseconds(200))
-            await withCheckedContinuation { done in AgentPage.discover(tab.page) { done.resume() } }
-            let frames = (AgentPage.frames[ObjectIdentifier(tab.page)] ?? []).filter { $0.href.hasPrefix(prefix) }
+            let frames = await managerFrames(tab.page, prefix: prefix)
             if !frames.isEmpty {
                 seen = true
                 // Its button and its list are frames of their own; the list draws
