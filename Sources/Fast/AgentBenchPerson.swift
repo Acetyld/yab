@@ -837,8 +837,19 @@ extension Bench {
     static func pickInMenu(_ c: AgentCall, tab: Tab, host: String, session: String, _ out: [String: Any],
                            _ answer: @escaping @MainActor ([String: Any]) -> Void) {
         guard out["menu"] as? Bool == true, let id = out["manager"] as? String,
-              let wanted = (c.request["user"] as? String)?.trimmingCharacters(in: .whitespaces), !wanted.isEmpty,
               let item = PasswordManagers.installed(id), let base = ManagerExtensions.shared.base(item.id) else { answer(out); return }
+        guard let wanted = (c.request["user"] as? String)?.trimmingCharacters(in: .whitespaces), !wanted.isEmpty else {
+            Task { @MainActor in
+                let accounts = await menuAccounts(tab, base: base)
+                var told = out
+                if !accounts.isEmpty {
+                    told["accounts"] = accounts
+                    told["said"] = "\(PasswordManagers.name(id))'s menu offers: \(accounts.joined(separator: ", ")). Call sign_in again with user set to the one to sign in as."
+                }
+                answer(told)
+            }
+            return
+        }
         let name = PasswordManagers.name(id)
         let key = "signin:" + Vault.registrable(host)
         let yes = tab.approved.flatMap { $0.session == session && $0.ref == key && Date().timeIntervalSince($0.at) < 120 ? $0 : nil }
@@ -873,25 +884,71 @@ extension Bench {
                 answer(["ok": true, "manager": id, "picked": wanted,
                         "said": "Yab picked \(wanted) in \(name)'s menu, which fills the sign-in. Take a snapshot, then press the page's sign-in button by its ref."])
             case 0:
-                answer(["error": "\(name)'s menu has no account \(wanted) for \(host). Ask the user which, or call handoff.", "manager": id])
+                let accounts = await menuAccounts(tab, base: base)
+                answer(["error": "\(name)'s menu has no account \(wanted) for \(host)."
+                        + (accounts.isEmpty ? " Ask the user which, or call handoff." : " It offers: \(accounts.joined(separator: ", ")). Pick the best fit for the task and call sign_in with it, or ask the user."),
+                        "manager": id, "accounts": accounts])
             default:
-                answer(["error": "\(name)'s menu shows more than one row for \(wanted). Call handoff so the person picks it.", "manager": id])
+                let accounts = await menuAccounts(tab, base: base)
+                answer(["error": "\(name)'s menu shows more than one row for \(wanted)."
+                        + (accounts.isEmpty ? " Call handoff so the person picks it." : " It offers: \(accounts.joined(separator: ", ")). Call sign_in with the full address of one, or handoff."),
+                        "manager": id, "accounts": accounts])
             }
         }
+    }
+
+    /// The accounts a manager's open menu offers (menuAccountsScript).
+    static func menuAccounts(_ tab: Tab, base: URL) async -> [String] {
+        var found: [String] = []
+        for frame in await managerFrames(tab.page, prefix: base.absoluteString) {
+            for world in [PageWorld.named("yab-agent"), .page] {
+                if let list = try? await tab.page.call(menuAccountsScript, arguments: [:], in: world, frame: frame.info) as? [String] {
+                    for a in list where !found.contains(a) { found.append(a) }
+                    break
+                }
+            }
+        }
+        return found
     }
 
     /// In a manager's menu frame: the one row naming `user`, clicked as a
     /// person's click is. Returns how many rows named it (1: clicked).
     static let menuPickScript = """
-    const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const shown = e => {
+      const r = e.getBoundingClientRect();
+      if (r.width <= 1 || r.height <= 1) return false;
+      if (r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) return false;
+      for (let a = e; a && a.nodeType === 1; a = a.parentElement || (a.getRootNode && a.getRootNode().host)) {
+        const st = getComputedStyle(a);
+        if (st.visibility === 'hidden' || st.display === 'none' || st.opacity === '0') return false;
+        if (a.getAttribute('aria-hidden') === 'true' || a.hasAttribute('inert')) return false;
+        if (a.matches('[aria-live],[role=status],[role=alert],[role=tooltip]')) return false;
+      }
+      return true;
+    };
     const all = [];
     const walk = root => { for (const e of root.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); } };
     walk(document);
     const hits = all.filter(e => shown(e) && (e.textContent || '').toLowerCase().includes(user));
     const leaves = hits.filter(e => !hits.some(o => o !== e && e.contains(o)));
-    const rows = [...new Set(leaves.map(e => e.closest('button,[role=option],[role=button],[role=menuitem],li,a') || e))];
+    const row = e => e.closest('button,[role=option],[role=button],[role=menuitem],li,a') || e;
+    let rows = [...new Set(leaves.map(row))];
+    // One login shown twice (a bar's suggestion and its own text, say):
+    // the same words in each row are one account, not a choice.
+    const words = e => (e.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+    if (rows.length > 1 && rows.every(r => words(r) === words(rows[0]))) rows = [rows.find(r => r.matches('button,[role=option],[role=button],[role=menuitem]')) || rows[0]];
+    // Rows nested in one another: the outermost is the row.
+    if (rows.length > 1) rows = rows.filter(r => !rows.some(o => o !== r && o.contains(r)));
     if (rows.length !== 1) return rows.length;
-    const el = rows[0];
+    let el = rows[0];
+    // A bar that names the login beside its own Sign in button: that button.
+    if (!el.matches('button,[role=option],[role=button],[role=menuitem],a')) {
+      const verb = /^(sign in|log in|inloggen|aanmelden|fill|invullen)$/i;
+      for (let up = el, i = 0; up && i < 5 && el === rows[0]; up = up.parentElement, i++) {
+        const b = [...up.querySelectorAll('button,[role=button]')].find(b => shown(b) && verb.test(words(b)));
+        if (b) el = b;
+      }
+    }
     for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
       const down = t.endsWith('down');
       el.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, composed: true,
@@ -899,6 +956,26 @@ extension Bench {
     }
     el.click();
     return 1;
+    """
+
+    /// In a manager's menu frame: the accounts it offers, as the email
+    /// addresses (or phone numbers) in its rows and nothing else, so an
+    /// agent can choose which to ask for. Titles are left out: people keep
+    /// passwords in them.
+    static let menuAccountsScript = """
+    const all = [];
+    const walk = root => { for (const e of root.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); } };
+    walk(document);
+    const found = new Set();
+    for (const e of all) {
+      const r = e.getBoundingClientRect();
+      if (r.width <= 1 || r.height <= 1 || e.children.length) continue;
+      const text = e.textContent || '';
+      for (const m of text.match(/[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+/g) || []) found.add(m.toLowerCase());
+      const phone = text.trim().match(/^\\+?[0-9][0-9 -]{7,}$/);
+      if (phone) found.add(phone[0].trim());
+    }
+    return [...found].slice(0, 12);
     """
 
     /// Its menu (and whether its rows could be read), locked, or nothing.
